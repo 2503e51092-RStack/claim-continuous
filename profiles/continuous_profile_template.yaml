@@ -1,0 +1,13 @@
+name: continuous_kpi_template
+delta_0: 0.0
+p_floor: 0.80
+alpha: 0.02
+n_looks: 3
+spending_function: obf
+n_max: 600
+sigma_assumed: 80.0
+target_lift: 25.0
+target_power: 0.80
+judge_version: "v1"
+confounder_cols:
+  - words_diff

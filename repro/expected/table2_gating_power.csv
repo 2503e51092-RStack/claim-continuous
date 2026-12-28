@@ -1,0 +1,17 @@
+delta,comparator,alpha,n_per_arm,sigma,reps,reject_rate,metric_type
+0.0,Random Pairing,0.02,200,80.0,5000,0.0142,FWER
+0.0,Binarized Block,0.02,200,80.0,5000,0.0,FWER
+0.0,Welch-LCB,0.02,200,80.0,5000,0.0202,FWER
+0.0,Bootstrap-LCB,0.02,200,80.0,5000,0.0222,FWER
+15.0,Random Pairing,0.02,200,80.0,5000,0.2362,Power
+15.0,Binarized Block,0.02,200,80.0,5000,0.0,Power
+15.0,Welch-LCB,0.02,200,80.0,5000,0.414,Power
+15.0,Bootstrap-LCB,0.02,200,80.0,5000,0.428,Power
+25.0,Random Pairing,0.02,200,80.0,5000,0.6066,Power
+25.0,Binarized Block,0.02,200,80.0,5000,0.0,Power
+25.0,Welch-LCB,0.02,200,80.0,5000,0.8528,Power
+25.0,Bootstrap-LCB,0.02,200,80.0,5000,0.8622,Power
+35.0,Random Pairing,0.02,200,80.0,5000,0.8924,Power
+35.0,Binarized Block,0.02,200,80.0,5000,0.0,Power
+35.0,Welch-LCB,0.02,200,80.0,5000,0.9906,Power
+35.0,Bootstrap-LCB,0.02,200,80.0,5000,0.9918,Power

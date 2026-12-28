@@ -1,0 +1,10 @@
+{
+  "reps": 5000,
+  "alpha": 0.02,
+  "n_looks": 3,
+  "delta_0": 0.0,
+  "p_floor": 0.8,
+  "N_max": 600,
+  "seed": 20261228,
+  "claim_version": "2.6.2"
+}

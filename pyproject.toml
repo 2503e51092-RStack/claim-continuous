@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claim-continuous"
+version = "0.1.0"
+description = "Continuous-KPI companion to CLAIM: pre-registered dual-gate certification with Welch/bootstrap margin LCB, exact-binomial guardrail, and O'Brien-Fleming sequential spending."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Mohammad Pasha" },
+  { name = "Mohammed Ali Shaik" },
+]
+keywords = [
+  "evaluation",
+  "continuous-kpi",
+  "statistical-testing",
+  "sequential-testing",
+  "pre-registration",
+  "reproducibility",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "rstack-claim==2.6.2.post2",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "pandas>=2.0",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/2503e51092-RStack/claim-continuous"
+Upstream-CLAIM = "https://github.com/2503e51092-RStack/CLAIM"
+
+[tool.setuptools]
+packages = ["claim_continuous", "profiles"]
