@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 from typing import Optional, Sequence
 
 import pandas as pd
@@ -33,7 +34,9 @@ class ContinuousSanitizer:
         """Residualise continuous scores without train-split leakage."""
         if self.train_fingerprint_ is None:
             raise RuntimeError("ContinuousSanitizer must be fit via fit_sanitizer() before transform().")
-        return self._inner.transform(df, clip=clip)
+        if "clip" in inspect.signature(self._inner.transform).parameters:
+            return self._inner.transform(df, clip=clip)
+        return self._inner.transform(df)
 
     def to_manifest(self) -> dict:
         if self.train_fingerprint_ is None:
