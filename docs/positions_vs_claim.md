@@ -1,6 +1,6 @@
 # Positioning vs. CLAIM and StatEval / `abeval`
 
-- **Binary pairwise win-rate** → [CLAIM](https://github.com/2503e51092-RStack/CLAIM) (`rstack-claim==2.6.2.post2`)
+- **Binary pairwise win-rate** → [CLAIM](https://github.com/2503e51092-RStack/CLAIM) (`rstack-claim==2.6.1`)
 - **Continuous KPI + guardrail + sequential looks** → `claim-continuous`
 - **Complementary CIs, permutation tests, and power curves** → `abeval` / StatEval
 

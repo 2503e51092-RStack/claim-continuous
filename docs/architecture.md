@@ -1,6 +1,6 @@
 # `claim-continuous` Architecture
 
-`claim-continuous` implements a pre-registered **dual-gate** and **sequential disposition engine** for continuous KPIs while pinning CLAIM's frozen `claim_core.py` (`rstack-claim==2.6.2.post2`) for confounder residualisation and split hygiene.
+`claim-continuous` implements a pre-registered **dual-gate** and **sequential disposition engine** for continuous KPIs while pinning CLAIM's frozen `claim_core.py` (`rstack-claim==2.6.1`) for confounder residualisation and split hygiene.
 
 ## Components
 

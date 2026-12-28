@@ -1,7 +1,7 @@
 # `claim-continuous`
 
 [![claim-continuous](https://img.shields.io/badge/claim--continuous-v0.1.0-0369a1.svg)](pyproject.toml)
-[![CLAIM Pinned](https://img.shields.io/badge/rstack--claim-2.6.2.post2%20(frozen)-0f766e.svg)](https://github.com/2503e51092-RStack/CLAIM)
+[![CLAIM Pinned](https://img.shields.io/badge/rstack--claim-2.6.1%20(frozen)-0f766e.svg)](https://github.com/2503e51092-RStack/CLAIM)
 [![Tests](https://img.shields.io/badge/tests-18%20passed-16a34a.svg)](tests/)
 [![License: MIT / CC BY 4.0](https://img.shields.io/badge/License-MIT%20%2F%20CC--BY--4.0-blue.svg)](LICENSES.md)
 
@@ -9,7 +9,7 @@
 
 ## When to use which
 
-- **Binary pairwise win-rate** → [CLAIM](https://github.com/2503e51092-RStack/CLAIM) (`rstack-claim==2.6.2.post2`)
+- **Binary pairwise win-rate** → [CLAIM](https://github.com/2503e51092-RStack/CLAIM) (`rstack-claim==2.6.1`)
 - **Continuous KPI + guardrail + sequential looks** → `claim-continuous`
 - **Complementary CIs, permutation tests, and power curves** → `abeval` / StatEval
 
