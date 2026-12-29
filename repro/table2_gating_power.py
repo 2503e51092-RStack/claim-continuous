@@ -16,7 +16,8 @@ def main() -> None:
     ap.add_argument("--out", type=pathlib.Path, default=ROOT / "repro" / "expected" / "table2_gating_power.csv")
     ap.add_argument("--reps", type=int, default=5000)
     ap.add_argument("--alpha", type=float, default=0.02)
-    ap.add_argument("--n-boot", type=int, default=500)
+    ap.add_argument("--n-boot", type=int, default=1000)
+    ap.add_argument("--block-size", type=int, default=10)
     ap.add_argument("--seed", type=int, default=20261228)
     args = ap.parse_args()
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -26,7 +27,7 @@ def main() -> None:
         sigma=80.0,
         delta_0=0.0,
         alpha=args.alpha,
-        block_size=50,
+        block_size=args.block_size,
         reps=args.reps,
         n_boot=args.n_boot,
         seed=args.seed,

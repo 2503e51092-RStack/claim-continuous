@@ -22,31 +22,41 @@ def simulate_gating_power(
     sigma: float = 80.0,
     delta_0: float = 0.0,
     alpha: float = 0.02,
-    block_size: int = 50,
+    block_size: int = 10,
     reps: int = 5000,
-    n_boot: int = 500,
+    n_boot: int = 1000,
     seed: int = 20261228,
-    comparators: Sequence[str] = ("Random Pairing", "Binarized Block", "Welch-LCB", "Bootstrap-LCB"),
+    comparators: Sequence[str] = ("Paired Sign Test", "Binarized Block", "Welch-LCB", "Bootstrap-LCB"),
 ) -> pd.DataFrame:
-    """Simulate continuous vs. binarized gating power and null FWER at nominal one-sided `alpha`."""
+    """Simulate continuous vs. binarized gating power and null FWER at nominal one-sided `alpha`.
+
+    Defaults use `block_size=10` (`n_blocks=20` when `n_per_arm=200`) so `Binarized Block`
+    has non-zero rejection probability at `alpha=0.02` (`P(20/20)=9.5e-7`, `P(>=16/20)=0.0059`).
+    """
     rng = np.random.default_rng(seed)
     rows: List[dict] = []
 
     for delta in deltas:
-        # Generate all replicates vectorized per delta: (reps, n_per_arm)
         ya = rng.normal(0.0, sigma, size=(reps, n_per_arm))
         yb = rng.normal(delta, sigma, size=(reps, n_per_arm))
 
         for comp in comparators:
-            if comp == "Random Pairing":
-                # Single-pass unadjusted z-test / naive pairing vs 0.50 on sign(yb - ya)
-                # (illustrates anti-conservative pairing / unadjusted threshold inflation)
+            if comp == "Paired Sign Test":
+                # Exact one-sided binomial sign test on paired sign(yb - ya) vs 0.50.
                 wins = (yb > ya).sum(axis=1)
                 pvals = binom.sf(wins - 1, n_per_arm, 0.50)
                 rej = pvals <= alpha
             elif comp == "Binarized Block":
-                # Binarize in blocks of `block_size` and test against 0.50 at one-sided alpha
-                n_blocks = max(n_per_arm // block_size, 1)
+                # Binarize in blocks of `block_size` and run exact binomial test vs 0.50.
+                n_blocks = n_per_arm // block_size
+                if n_blocks < 1:
+                    raise ValueError(f"block_size={block_size} exceeds n_per_arm={n_per_arm}")
+                min_p = float(binom.sf(n_blocks - 1, n_blocks, 0.50))
+                if min_p > alpha:
+                    raise ValueError(
+                        f"Binarized Block has n_blocks={n_blocks}, making rejection impossible "
+                        f"at alpha={alpha} (min p={min_p:.4f})."
+                    )
                 ya_b = ya[:, : n_blocks * block_size].reshape(reps, n_blocks, block_size).mean(axis=2)
                 yb_b = yb[:, : n_blocks * block_size].reshape(reps, n_blocks, block_size).mean(axis=2)
                 wins = (yb_b > ya_b).sum(axis=1)
@@ -93,10 +103,18 @@ def simulate_dispositions(
     p_floor: float = 0.80,
     n_max: int = 600,
     sigma: float = 80.0,
+    futility_alpha: float = 0.05,
     reps: int = 5000,
     seed: int = 20261228,
 ) -> pd.DataFrame:
-    """Simulate sequential multi-look campaigns with Welch margin + Clopper-Pearson guardrail + OBF."""
+    """Simulate sequential multi-look campaigns with Welch margin + Clopper-Pearson guardrail + OBF.
+
+    Futility stopping (`REDESIGN` / `DEAD_END`) uses the one-sided upper confidence
+    bound `ucb = obs_diff + z_{1-futility_alpha} * se` rather than the noisy point
+    estimate `obs_diff`, avoiding premature killing of moderate winners at early looks.
+    """
+    if not (0.0 < futility_alpha < 0.5):
+        raise ValueError(f"futility_alpha must be in (0, 0.5), got {futility_alpha}")
     if scenarios is None:
         scenarios = {
             "Null (Delta=0)": {"delta": 0.0, "p_true": 0.85},
@@ -107,6 +125,8 @@ def simulate_dispositions(
 
     rng = np.random.default_rng(seed)
     look_sizes = [max(2, int(round(n_max * (lk / n_looks)))) for lk in range(1, n_looks + 1)]
+    z_fut = float(norm.ppf(1.0 - futility_alpha))
+    a_final = alpha_at_look(n_looks, n_looks, alpha, spending="obf")
     rows: List[dict] = []
 
     for scen_name, cfg in scenarios.items():
@@ -133,13 +153,17 @@ def simulate_dispositions(
                 pass_g, _ = guardrail_decision(k_b, n_cur, p_floor=p_floor, alpha=a_lk)
 
                 obs_diff = float(np.mean(yb) - np.mean(ya))
-                obs_sigma = float(math.sqrt((np.var(ya, ddof=1) + np.var(yb, ddof=1)) / 2.0))
-                n_req = required_n_continuous(obs_diff - delta_0, max(obs_sigma, 1e-6), alpha=alpha, power=0.80)
+                va = float(np.var(ya, ddof=1))
+                vb = float(np.var(yb, ddof=1))
+                se = math.sqrt(max((va + vb) / n_cur, 0.0))
+                obs_sigma = float(math.sqrt(max((va + vb) / 2.0, 1e-12)))
+                ucb = obs_diff + z_fut * se
+                n_req = required_n_continuous(ucb - delta_0, obs_sigma, alpha=a_final, power=0.80)
 
                 disp = disposition(
                     pass_margin=pass_m,
                     pass_guardrail=pass_g,
-                    delta_negative=(obs_diff < delta_0),
+                    delta_negative=(ucb < delta_0),
                     p_b_above_floor=((k_b / n_cur) >= p_floor),
                     n_req=n_req,
                     n_max=float(n_max),

@@ -30,7 +30,7 @@ def check_profile(path: pathlib.Path) -> dict:
         alpha=float(prof.get("alpha", 0.02)),
         n_looks=int(prof.get("n_looks", 3)),
         spending_function=str(prof.get("spending_function", "obf")),
-        n_max=int(prof.get("n_max", 600)),
+        n_max=int(prof.get("n_max", 5000)),
         judge_version=str(prof.get("judge_version", "v1")),
     )
     sigma = float(prof.get("sigma_assumed", 80.0))

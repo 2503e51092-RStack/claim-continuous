@@ -1,4 +1,9 @@
-"""Continuous-KPI margin gate using Welch-Satterthwaite and percentile bootstrap LCBs."""
+"""Continuous-KPI margin gate using Welch-Satterthwaite and studentized bootstrap-t LCBs.
+
+Assumes independent observations within and between arms (unpaired two-sample).
+For clustered or paired data, aggregate to the independent cluster/pair unit
+before calling these functions.
+"""
 from __future__ import annotations
 
 import math
@@ -8,32 +13,72 @@ import numpy as np
 from scipy.stats import t as t_dist
 
 
-def _validate_arrays(y_a: Sequence[float], y_b: Sequence[float]) -> Tuple[np.ndarray, np.ndarray]:
-    a = np.asarray(y_a, dtype=float)
-    b = np.asarray(y_b, dtype=float)
-    a = a[np.isfinite(a)]
-    b = b[np.isfinite(b)]
-    if len(a) < 2 or len(b) < 2:
-        raise ValueError(f"Both arms require at least 2 finite observations (got {len(a)}, {len(b)}).")
-    return a, b
+def _validate_real_array(values: Sequence[float], name: str, allow_missing: bool) -> np.ndarray:
+    arr = np.asarray(values)
+    if arr.dtype == np.bool_ or not np.issubdtype(arr.dtype, np.number) or np.issubdtype(arr.dtype, np.complexfloating):
+        raise TypeError(f"{name} must be non-boolean real numeric, got dtype={arr.dtype}")
+    out = arr.astype(float, copy=False).ravel()
+    bad_mask = ~np.isfinite(out)
+    if bad_mask.any():
+        if not allow_missing:
+            raise ValueError(
+                f"{name} contains {int(bad_mask.sum())} missing/non-finite value(s). "
+                "Pass allow_missing=True explicitly to drop them."
+            )
+        out = out[~bad_mask]
+    if len(out) < 2:
+        raise ValueError(f"{name} requires at least 2 finite observations (got {len(out)}).")
+    return out
 
 
-def welch_lcb(y_a: Sequence[float], y_b: Sequence[float], alpha: float) -> float:
-    """One-sided Welch-Satterthwaite lower confidence bound on `mean(y_b) - mean(y_a)`."""
-    if not (0.0 < alpha < 0.5):
-        raise ValueError(f"alpha must be in (0, 0.5), got {alpha}")
-    a, b = _validate_arrays(y_a, y_b)
+def _validate_arrays(
+    y_a: Sequence[float],
+    y_b: Sequence[float],
+    allow_missing: bool = False,
+) -> Tuple[np.ndarray, np.ndarray]:
+    return (
+        _validate_real_array(y_a, "y_a", allow_missing=allow_missing),
+        _validate_real_array(y_b, "y_b", allow_missing=allow_missing),
+    )
+
+
+def _validate_alpha(alpha: float) -> float:
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not math.isfinite(float(alpha)):
+        raise ValueError(f"alpha must be a finite number in (0, 0.5), got {alpha!r}")
+    af = float(alpha)
+    if not (0.0 < af < 0.5):
+        raise ValueError(f"alpha must be in (0, 0.5), got {alpha!r}")
+    return af
+
+
+def welch_lcb(
+    y_a: Sequence[float],
+    y_b: Sequence[float],
+    alpha: float,
+    allow_missing: bool = False,
+    se_extra: float = 0.0,
+) -> float:
+    """One-sided Welch-Satterthwaite lower confidence bound on `mean(y_b) - mean(y_a)`.
+
+    `se_extra` allows propagating an independent nuisance-parameter standard error
+    (for example, train-fitted slope uncertainty from `ContinuousSanitizer.slope_se_extra()`).
+    """
+    af = _validate_alpha(alpha)
+    if isinstance(se_extra, bool) or not isinstance(se_extra, (int, float)) or not math.isfinite(float(se_extra)) or float(se_extra) < 0.0:
+        raise ValueError(f"se_extra must be a finite number >= 0, got {se_extra!r}")
+    a, b = _validate_arrays(y_a, y_b, allow_missing=allow_missing)
     n_a, n_b = len(a), len(b)
     diff = float(np.mean(b) - np.mean(a))
     va = float(np.var(a, ddof=1))
     vb = float(np.var(b, ddof=1))
-    se2 = va / n_a + vb / n_b
+    se_extra_2 = float(se_extra) ** 2
+    se2 = va / n_a + vb / n_b + se_extra_2
     if se2 <= 0.0:
         return diff
     se = math.sqrt(se2)
     denom = ((va / n_a) ** 2) / (n_a - 1) + ((vb / n_b) ** 2) / (n_b - 1)
     df = (se2 ** 2) / denom if denom > 0.0 else float(n_a + n_b - 2)
-    t_crit = float(t_dist.ppf(1.0 - alpha, df))
+    t_crit = float(t_dist.ppf(1.0 - af, df))
     return diff - t_crit * se
 
 
@@ -43,18 +88,54 @@ def bootstrap_lcb(
     alpha: float,
     n_boot: int = 5000,
     seed: int = 0,
+    allow_missing: bool = False,
+    studentized: bool = True,
+    delta_0: float = 0.0,
 ) -> float:
-    """One-sided percentile bootstrap LCB on `mean(y_b) - mean(y_a)` (`n_boot >= 5000` recommended)."""
-    if not (0.0 < alpha < 0.5):
-        raise ValueError(f"alpha must be in (0, 0.5), got {alpha}")
-    if n_boot < 100:
-        raise ValueError(f"n_boot must be >= 100, got {n_boot}")
-    a, b = _validate_arrays(y_a, y_b)
+    """One-sided bootstrap LCB on `mean(y_b) - mean(y_a)` (`studentized=True` default).
+
+    Uses a pooled-null studentized bootstrap-t pivot (`H0: F_a == F_b - delta_0`)
+    when `studentized=True`, which preserves nominal coverage on strongly skewed
+    distributions (such as lognormal KPIs) where unpooled bootstrap-t under-covers.
+    """
+    af = _validate_alpha(alpha)
+    if isinstance(n_boot, bool) or not isinstance(n_boot, int) or n_boot < 100:
+        raise ValueError(f"n_boot must be an integer >= 100, got {n_boot!r}")
+    if isinstance(delta_0, bool) or not isinstance(delta_0, (int, float)) or not math.isfinite(float(delta_0)):
+        raise ValueError(f"delta_0 must be a finite real number, got {delta_0!r}")
+    a, b = _validate_arrays(y_a, y_b, allow_missing=allow_missing)
+    n_a, n_b = len(a), len(b)
+    diff = float(np.mean(b) - np.mean(a))
+    va = float(np.var(a, ddof=1))
+    vb = float(np.var(b, ddof=1))
+    se = math.sqrt(max(va / n_a + vb / n_b, 0.0))
+    if se <= 0.0:
+        return diff
+
     rng = np.random.default_rng(seed)
-    idx_a = rng.integers(0, len(a), size=(n_boot, len(a)))
-    idx_b = rng.integers(0, len(b), size=(n_boot, len(b)))
-    boot_diffs = b[idx_b].mean(axis=1) - a[idx_a].mean(axis=1)
-    return float(np.quantile(boot_diffs, alpha))
+    if not studentized:
+        idx_a = rng.integers(0, n_a, size=(n_boot, n_a))
+        idx_b = rng.integers(0, n_b, size=(n_boot, n_b))
+        boot_diffs = b[idx_b].mean(axis=1) - a[idx_a].mean(axis=1)
+        return float(np.quantile(boot_diffs, af))
+
+    # Pooled-null studentized bootstrap-t (shifted by delta_0 for composite boundary)
+    pool = np.concatenate([a, b - float(delta_0)])
+    n_tot = len(pool)
+    idx_p = rng.integers(0, n_tot, size=(n_boot, n_tot))
+    pa = pool[idx_p[:, :n_a]]
+    pb = pool[idx_p[:, n_a:]]
+    p_diff = pb.mean(axis=1) - pa.mean(axis=1)
+    p_se = np.sqrt(np.maximum(pa.var(axis=1, ddof=1) / n_a + pb.var(axis=1, ddof=1) / n_b, 0.0))
+    valid = p_se > 1e-18
+    if int(valid.sum()) < max(50, n_boot // 10):
+        idx_a = rng.integers(0, n_a, size=(n_boot, n_a))
+        idx_b = rng.integers(0, n_b, size=(n_boot, n_b))
+        boot_diffs = b[idx_b].mean(axis=1) - a[idx_a].mean(axis=1)
+        return float(np.quantile(boot_diffs, af))
+    t_stars = p_diff[valid] / p_se[valid]
+    t_crit = float(np.quantile(t_stars, 1.0 - af))
+    return float(diff - t_crit * se)
 
 
 def margin_decision(
@@ -66,15 +147,29 @@ def margin_decision(
     n_boot: int = 5000,
     seed: int = 0,
     family_size: int = 1,
+    allow_missing: bool = False,
+    se_extra: float = 0.0,
 ) -> Tuple[bool, float]:
     """Evaluate continuous margin gate `LCB(mean(y_b) - mean(y_a)) >= delta_0`."""
-    if family_size < 1:
-        raise ValueError(f"family_size must be >= 1, got {family_size}")
-    alpha_eff = alpha / family_size
+    if isinstance(delta_0, bool) or not isinstance(delta_0, (int, float)) or not math.isfinite(float(delta_0)):
+        raise ValueError(f"delta_0 must be a finite real number, got {delta_0!r}")
+    if isinstance(family_size, bool) or not isinstance(family_size, int) or family_size < 1:
+        raise ValueError(f"family_size must be an integer >= 1, got {family_size!r}")
+    if isinstance(se_extra, bool) or not isinstance(se_extra, (int, float)) or not math.isfinite(float(se_extra)) or float(se_extra) < 0.0:
+        raise ValueError(f"se_extra must be a finite number >= 0, got {se_extra!r}")
+    af = _validate_alpha(alpha)
+    a, b = _validate_arrays(y_a, y_b, allow_missing=allow_missing)
+    se2 = float(np.var(a, ddof=1)) / len(a) + float(np.var(b, ddof=1)) / len(b) + float(se_extra) ** 2
+    alpha_eff = af / family_size
     if method == "welch":
-        lcb = welch_lcb(y_a, y_b, alpha_eff)
+        lcb = welch_lcb(a, b, alpha_eff, allow_missing=allow_missing, se_extra=se_extra)
     elif method == "bootstrap":
-        lcb = bootstrap_lcb(y_a, y_b, alpha_eff, n_boot=n_boot, seed=seed)
+        lcb = bootstrap_lcb(
+            a, b, alpha_eff, n_boot=n_boot, seed=seed, allow_missing=allow_missing, delta_0=float(delta_0)
+        )
     else:
         raise ValueError(f"Unsupported margin method: {method!r}")
-    return bool(lcb >= delta_0), float(lcb)
+    if se2 <= 0.0:
+        # Degenerate zero-variance identical arms must not certify delta_0 == 0.
+        return bool(lcb > float(delta_0)), float(lcb)
+    return bool(lcb >= float(delta_0)), float(lcb)

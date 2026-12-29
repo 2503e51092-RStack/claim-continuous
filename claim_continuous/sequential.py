@@ -7,41 +7,61 @@ from typing import Dict, List
 from scipy.stats import norm
 
 
+def _validate_alpha(alpha: float) -> float:
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)):
+        raise ValueError(f"alpha must be a real number in (0, 0.5), got {alpha!r}")
+    af = float(alpha)
+    if not math.isfinite(af) or not (0.0 < af < 0.5):
+        raise ValueError(f"alpha must be finite and in (0, 0.5), got {alpha!r}")
+    return af
+
+
 def obf_spending(t: float, alpha: float) -> float:
-    """Lan-DeMets O'Brien-Fleming cumulative alpha spent by information fraction `t in (0, 1]`."""
-    if not (0.0 < alpha < 0.5):
-        raise ValueError(f"alpha must be in (0, 0.5), got {alpha}")
-    if t <= 0.0:
+    """Lan-DeMets O'Brien-Fleming cumulative alpha spent by information fraction `t in (0, 1]`.
+
+    Uses the conservative two-sided OBF spending curve capped at `alpha`, so the
+    sum of incremental levels across looks satisfies the union bound <= `alpha`.
+    """
+    af = _validate_alpha(alpha)
+    if isinstance(t, bool) or not math.isfinite(float(t)):
+        raise ValueError(f"t must be a finite number, got {t!r}")
+    tf = float(t)
+    if tf <= 0.0:
         return 0.0
-    if t >= 1.0:
-        return float(alpha)
-    z = float(norm.ppf(1.0 - alpha / 2.0))
-    return float(min(alpha, 2.0 * norm.sf(z / math.sqrt(t))))
+    if tf >= 1.0:
+        return af
+    z = float(norm.ppf(1.0 - af / 2.0))
+    return float(min(af, 2.0 * norm.sf(z / math.sqrt(tf))))
 
 
 def pocock_spending(t: float, alpha: float) -> float:
     """Lan-DeMets Pocock-like cumulative alpha spending."""
-    if t <= 0.0:
+    af = _validate_alpha(alpha)
+    if isinstance(t, bool) or not math.isfinite(float(t)):
+        raise ValueError(f"t must be a finite number, got {t!r}")
+    tf = float(t)
+    if tf <= 0.0:
         return 0.0
-    if t >= 1.0:
-        return float(alpha)
-    return float(alpha * math.log1p((math.e - 1.0) * t))
+    if tf >= 1.0:
+        return af
+    return float(af * math.log1p((math.e - 1.0) * tf))
 
 
 def alpha_at_look(look: int, n_looks: int, alpha: float, spending: str = "obf") -> float:
     """Incremental alpha available at checkpoint `look` (`1 <= look <= n_looks`)."""
-    if n_looks < 1:
-        raise ValueError(f"n_looks must be >= 1, got {n_looks}")
-    if not (1 <= look <= n_looks):
-        raise ValueError(f"look must be in [1, {n_looks}], got {look}")
+    af = _validate_alpha(alpha)
+    if isinstance(n_looks, bool) or not isinstance(n_looks, int) or n_looks < 1:
+        raise ValueError(f"n_looks must be an integer >= 1, got {n_looks!r}")
+    if isinstance(look, bool) or not isinstance(look, int) or not (1 <= look <= n_looks):
+        raise ValueError(f"look must be an integer in [1, {n_looks}], got {look!r}")
     if spending == "fixed":
-        return float(alpha) if look == n_looks else 0.0
+        return af if look == n_looks else 0.0
     fn = obf_spending if spending == "obf" else pocock_spending if spending == "pocock" else None
     if fn is None:
         raise ValueError(f"Unsupported spending function: {spending!r}")
     t_prev = (look - 1) / n_looks
     t_curr = look / n_looks
-    return max(0.0, float(fn(t_curr, alpha) - fn(t_prev, alpha)))
+    return max(0.0, float(fn(t_curr, af) - fn(t_prev, af)))
 
 
 def plan_looks(n_looks: int, alpha: float, spending: str = "obf") -> List[Dict[str, float]]:
