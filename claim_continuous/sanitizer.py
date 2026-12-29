@@ -1,8 +1,14 @@
 """Train-fitted uncentered slope-only confounder sanitizer with content fingerprinting.
 
-Replaces wrapping `rstack-claim==2.6.1`'s `TextLengthSanitizer` (which subtracted
-`Z_centered @ slope`, leaving `E[Z_train] @ slope` baked into unequal-length residuals,
-and lacked a `clip` kwarg).
+Scope & limits:
+- Fits a **degree-1 linear** slope (`score - C @ slope`, `ridge_alpha=0.0`, `clip=False`
+  default). Nonlinear (quadratic, logarithmic, threshold) confounding is not removed.
+- Does not import `rstack-claim` / `claim_core.py`; standalone implementation that avoids
+  `v2.6.2`'s centered-residualization bug (`E[Z_train] @ slope` left in unequal-length
+  residuals) and implicit `clip=True` default.
+- When both arms (`A`, `B`) are residualized using the same fitted slope, pass `df_ref=df_a`
+  to `slope_se_extra(df_b, col, df_ref=df_a)` so shared shift `(mean(C_B) - mean(C_A))`
+  cancels properly instead of over-correcting.
 """
 from __future__ import annotations
 
@@ -216,8 +222,18 @@ class ContinuousSanitizer:
             out[col] = res
         return out
 
-    def slope_se_extra(self, df: pd.DataFrame, col: str) -> float:
-        """Delta-method SE on `mean(residual)` due to train-fitted slope uncertainty."""
+    def slope_se_extra(
+        self,
+        df: pd.DataFrame,
+        col: str,
+        df_ref: Optional[pd.DataFrame] = None,
+    ) -> float:
+        """Delta-method SE due to train-fitted slope uncertainty.
+
+        When comparing two arms residualized on the same fitted slope, pass the control
+        DataFrame as `df_ref` so the contrast uses `mean(C_eval) - mean(C_ref)` and shared
+        confounder shifts cancel.
+        """
         if self.train_fingerprint_ is None:
             raise RuntimeError("ContinuousSanitizer must be fit via fit_sanitizer() first.")
         if col not in self.params_:
@@ -226,6 +242,10 @@ class ContinuousSanitizer:
         if len(C) == 0:
             return 0.0
         mean_c = np.mean(C, axis=0)
+        if df_ref is not None:
+            C_ref = self._confounder_matrix(df_ref)
+            if len(C_ref) > 0:
+                mean_c = mean_c - np.mean(C_ref, axis=0)
         cov = np.asarray(self.params_[col].slope_cov, dtype=float)
         var_extra = float(mean_c @ cov @ mean_c)
         return float(np.sqrt(max(var_extra, 0.0)))

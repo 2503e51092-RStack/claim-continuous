@@ -3,6 +3,11 @@
 Assumes independent observations within and between arms (unpaired two-sample).
 For clustered or paired data, aggregate to the independent cluster/pair unit
 before calling these functions.
+
+Verified limitation (zero-inflated asymmetric nulls): when two arms share the same
+mean (`Delta = 0`) but differ substantially in conversion rate and skewness (e.g.,
+`p_A=0.15, p_B=0.24`, LogNormal `sigma=1.0`), both Welch-LCB and pooled-null
+studentized bootstrap-t can exceed nominal one-sided `alpha=0.01` (`~0.014-0.020`).
 """
 from __future__ import annotations
 

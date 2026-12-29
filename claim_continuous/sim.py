@@ -2,18 +2,18 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Sequence
+from typing import Dict, List, Literal, Sequence
 
 import numpy as np
 import pandas as pd
-from scipy.stats import binom, norm
+from scipy.stats import binom, norm, t as t_dist
 
 from .core import Disposition
 from .dispositions import can_stop, disposition
-from .guardrail_gate import guardrail_decision
+from .guardrail_gate import clopper_pearson_lcb
 from .margin_gate import margin_decision
 from .planner import required_n_continuous
-from .sequential import alpha_at_look
+from .sequential import obf_z_boundaries
 
 
 def simulate_gating_power(
@@ -42,12 +42,11 @@ def simulate_gating_power(
 
         for comp in comparators:
             if comp == "Paired Sign Test":
-                # Exact one-sided binomial sign test on paired sign(yb - ya) vs 0.50.
                 wins = (yb > ya).sum(axis=1)
-                pvals = binom.sf(wins - 1, n_per_arm, 0.50)
+                non_ties = (yb != ya).sum(axis=1)
+                pvals = binom.sf(wins - 1, non_ties, 0.50)
                 rej = pvals <= alpha
             elif comp == "Binarized Block":
-                # Binarize in blocks of `block_size` and run exact binomial test vs 0.50.
                 n_blocks = n_per_arm // block_size
                 if n_blocks < 1:
                     raise ValueError(f"block_size={block_size} exceeds n_per_arm={n_per_arm}")
@@ -60,7 +59,8 @@ def simulate_gating_power(
                 ya_b = ya[:, : n_blocks * block_size].reshape(reps, n_blocks, block_size).mean(axis=2)
                 yb_b = yb[:, : n_blocks * block_size].reshape(reps, n_blocks, block_size).mean(axis=2)
                 wins = (yb_b > ya_b).sum(axis=1)
-                pvals = binom.sf(wins - 1, n_blocks, 0.50)
+                non_ties = (yb_b != ya_b).sum(axis=1)
+                pvals = binom.sf(wins - 1, non_ties, 0.50)
                 rej = pvals <= alpha
             elif comp == "Welch-LCB":
                 passes = np.empty(reps, dtype=bool)
@@ -104,17 +104,34 @@ def simulate_dispositions(
     n_max: int = 600,
     sigma: float = 80.0,
     futility_alpha: float = 0.05,
+    futility_mode: Literal["cp", "ucb"] = "cp",
+    futility_cp: float = 0.10,
+    design_lift: float = 25.0,
+    obf_mode: Literal["const_c", "recursive_1s", "recursive_2s"] = "const_c",
+    alpha_guard: float | None = None,
     reps: int = 5000,
     seed: int = 20261228,
 ) -> pd.DataFrame:
-    """Simulate sequential multi-look campaigns with Welch margin + Clopper-Pearson guardrail + OBF.
+    """Simulate sequential campaigns with exact MVN O'Brien-Fleming boundaries and Clopper-Pearson guardrail.
 
-    Futility stopping (`REDESIGN` / `DEAD_END`) uses the one-sided upper confidence
-    bound `ucb = obs_diff + z_{1-futility_alpha} * se` rather than the noisy point
-    estimate `obs_diff`, avoiding premature killing of moderate winners at early looks.
+    - `CONFIRMED`: `z_i > z_bounds[i]` AND `guardrail_lcb >= p_floor`
+    - `REDESIGN`: `guardrail_lcb > p_floor` AND `z_i < -z_bounds[i]` (symmetric lower OBF bound)
+    - `DEAD_END`: early futility (`cp < futility_cp` under `design_lift`, or `ucb < delta_0` if
+      `futility_mode="ucb"`), or final look without `CONFIRMED` / `REDESIGN`.
     """
     if not (0.0 < futility_alpha < 0.5):
         raise ValueError(f"futility_alpha must be in (0, 0.5), got {futility_alpha}")
+    if not (0.0 < futility_cp < 1.0):
+        raise ValueError(f"futility_cp must be in (0, 1), got {futility_cp}")
+    if futility_mode not in ("cp", "ucb"):
+        raise ValueError(f"Unsupported futility_mode: {futility_mode!r}")
+    if not math.isfinite(float(design_lift)) or float(design_lift) <= 0.0:
+        raise ValueError(f"design_lift must be finite and > 0, got {design_lift!r}")
+
+    a_guard = float(alpha if alpha_guard is None else alpha_guard)
+    if not (0.0 < a_guard < 0.5):
+        raise ValueError(f"alpha_guard must be in (0, 0.5), got {a_guard}")
+
     if scenarios is None:
         scenarios = {
             "Null (Delta=0)": {"delta": 0.0, "p_true": 0.85},
@@ -125,8 +142,10 @@ def simulate_dispositions(
 
     rng = np.random.default_rng(seed)
     look_sizes = [max(2, int(round(n_max * (lk / n_looks)))) for lk in range(1, n_looks + 1)]
+    t_fracs = [float(ns) / float(look_sizes[-1]) for ns in look_sizes]
+    z_bounds = obf_z_boundaries(look_sizes, alpha, mode=obf_mode)
+    z_final = z_bounds[-1]
     z_fut = float(norm.ppf(1.0 - futility_alpha))
-    a_final = alpha_at_look(n_looks, n_looks, alpha, spending="obf")
     rows: List[dict] = []
 
     for scen_name, cfg in scenarios.items():
@@ -136,38 +155,60 @@ def simulate_dispositions(
         stop_looks: List[int] = []
 
         for _ in range(reps):
-            ya_full = rng.normal(0.0, sigma, size=n_max)
-            yb_full = rng.normal(delta_true, sigma, size=n_max)
-            guard_full = rng.binomial(1, p_true, size=n_max)
+            ya_full = rng.normal(0.0, sigma, size=look_sizes[-1])
+            yb_full = rng.normal(delta_true, sigma, size=look_sizes[-1])
+            guard_full = rng.binomial(1, p_true, size=look_sizes[-1])
 
             final_disp = Disposition.PURSUE
             stopped_at = n_looks
 
             for lk in range(1, n_looks + 1):
-                n_cur = look_sizes[lk - 1]
-                a_lk = alpha_at_look(lk, n_looks, alpha, spending="obf")
+                idx = lk - 1
+                n_cur = look_sizes[idx]
                 ya, yb = ya_full[:n_cur], yb_full[:n_cur]
                 k_b = int(guard_full[:n_cur].sum())
-
-                pass_m, _ = margin_decision(ya, yb, delta_0=delta_0, alpha=a_lk, method="welch")
-                pass_g, _ = guardrail_decision(k_b, n_cur, p_floor=p_floor, alpha=a_lk)
 
                 obs_diff = float(np.mean(yb) - np.mean(ya))
                 va = float(np.var(ya, ddof=1))
                 vb = float(np.var(yb, ddof=1))
-                se = math.sqrt(max((va + vb) / n_cur, 0.0))
-                obs_sigma = float(math.sqrt(max((va + vb) / 2.0, 1e-12)))
-                ucb = obs_diff + z_fut * se
-                n_req = required_n_continuous(ucb - delta_0, obs_sigma, alpha=a_final, power=0.80)
+                sa = va / n_cur
+                sb = vb / n_cur
+                se2 = sa + sb
+                if se2 > 0.0:
+                    se = math.sqrt(se2)
+                    denom = (sa ** 2 + sb ** 2) / (n_cur - 1)
+                    df = (se2 ** 2) / denom if denom > 0.0 else float(2 * n_cur - 2)
+                    t_i = (obs_diff - delta_0) / se
+                    z_i = float(norm.isf(t_dist.sf(t_i, df)))
+                else:
+                    se = 0.0
+                    z_i = float("inf") if obs_diff > delta_0 else (float("-inf") if obs_diff < delta_0 else 0.0)
 
-                disp = disposition(
-                    pass_margin=pass_m,
-                    pass_guardrail=pass_g,
-                    delta_negative=(ucb < delta_0),
-                    p_b_above_floor=((k_b / n_cur) >= p_floor),
-                    n_req=n_req,
-                    n_max=float(n_max),
-                )
+                low_i = clopper_pearson_lcb(k_b, n_cur, a_guard)
+                pass_m = bool(z_i > z_bounds[idx])
+                pass_g = bool(low_i >= p_floor)
+                guard_confirmed_above = bool(low_i > p_floor)
+                sig_negative = bool(z_i < -z_bounds[idx])
+
+                if pass_m and pass_g:
+                    disp = Disposition.CONFIRMED
+                elif guard_confirmed_above and sig_negative:
+                    disp = Disposition.REDESIGN
+                elif lk < n_looks:
+                    if futility_mode == "cp":
+                        tf = t_fracs[idx]
+                        theta = float(design_lift) / max(se * math.sqrt(tf), 1e-18)
+                        cp_val = float(norm.sf((z_final - z_i * math.sqrt(tf) - theta * (1.0 - tf)) / math.sqrt(1.0 - tf)))
+                        futile = cp_val < futility_cp
+                    else:
+                        obs_sigma = float(math.sqrt(max((va + vb) / 2.0, 1e-12)))
+                        ucb = obs_diff + z_fut * se
+                        n_req = required_n_continuous(ucb - delta_0, obs_sigma, alpha=alpha, power=0.80)
+                        futile = n_req > float(n_max)
+                    disp = Disposition.DEAD_END if futile else Disposition.PURSUE
+                else:
+                    disp = Disposition.DEAD_END
+
                 final_disp = disp
                 if can_stop(disp, lk, n_looks):
                     stopped_at = lk

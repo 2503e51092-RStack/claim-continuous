@@ -6,5 +6,15 @@
   "p_floor": 0.8,
   "N_max": 600,
   "seed": 20261228,
-  "claim_version": "2.6.2"
+  "obf_mode": "const_c",
+  "futility_mode": "cp",
+  "obf_z_bounds": [
+    3.62476,
+    2.563092,
+    2.092756
+  ],
+  "obf_exact_fwer": 0.02,
+  "claim_continuous_version": "0.1.0",
+  "claim_core_imported": false,
+  "companion_claim_freeze_sha256_prefix": "c630e0b948ba47a3"
 }

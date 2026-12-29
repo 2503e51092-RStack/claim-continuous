@@ -1,0 +1,29 @@
+{
+  "title": "claim-continuous: Pre-registered continuous-KPI dual-gate and sequential testing",
+  "upload_type": "software",
+  "description": "Standalone continuous-KPI companion to CLAIM with Welch-Satterthwaite and pooled-null studentized bootstrap-t margin gates, exact Clopper-Pearson guardrail, exact multivariate-normal O'Brien-Fleming sequential boundaries, and degree-1 uncentered slope-only confounder sanitization.",
+  "creators": [
+    {
+      "name": "Pasha, Mohammad"
+    },
+    {
+      "name": "Shaik, Mohammed Ali"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "evaluation",
+    "continuous-kpi",
+    "sequential-testing",
+    "obrien-fleming",
+    "pre-registration",
+    "reproducibility"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.5281/zenodo.25120855",
+      "relation": "isSupplementTo",
+      "scheme": "doi"
+    }
+  ]
+}
