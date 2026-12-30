@@ -114,3 +114,34 @@ def test_table3_script_runs_without_claim_core(tmp_path):
         check=True,
     )
     assert t3.exists() and meta.exists()
+
+
+def test_bootstrap_margin_decision_propagates_se_extra():
+    from claim_continuous.margin_gate import bootstrap_lcb, margin_decision
+    from scipy.stats import norm
+
+    rng = np.random.default_rng(123)
+    ya = rng.normal(0.0, 1.0, 100)
+    yb = rng.normal(0.2, 1.0, 100)
+    diff = float(np.mean(yb) - np.mean(ya))
+
+    ok0, lcb0 = margin_decision(ya, yb, 0.0, 0.02, method="bootstrap", n_boot=1000, seed=5, se_extra=0.0)
+    ok1, lcb1 = margin_decision(ya, yb, 0.0, 0.02, method="bootstrap", n_boot=1000, seed=5, se_extra=0.5)
+    assert lcb1 < lcb0 - 0.5
+    assert isinstance(ok0, bool) and isinstance(ok1, bool)
+
+    # Large se_extra dominates: LCB should match diff - z_{1-alpha} * se_extra closely.
+    big_se = 100.0
+    lcb_big = bootstrap_lcb(ya, yb, 0.02, n_boot=2000, seed=9, se_extra=big_se)
+    exp_big = diff - float(norm.isf(0.02)) * big_se
+    assert abs(lcb_big - exp_big) < 10.0
+
+    # Zero-variance eval arms with positive se_extra must still propagate uncertainty.
+    za = np.zeros(50)
+    zb = np.full(50, 0.5)
+    lcb_z = bootstrap_lcb(za, zb, 0.02, n_boot=1000, seed=3, se_extra=0.4)
+    assert lcb_z < 0.0
+
+    with pytest.raises(ValueError):
+        bootstrap_lcb(ya, yb, 0.02, n_boot=500, se_extra=-0.1)
+

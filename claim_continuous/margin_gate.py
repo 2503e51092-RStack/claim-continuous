@@ -96,24 +96,31 @@ def bootstrap_lcb(
     allow_missing: bool = False,
     studentized: bool = True,
     delta_0: float = 0.0,
+    se_extra: float = 0.0,
 ) -> float:
     """One-sided bootstrap LCB on `mean(y_b) - mean(y_a)` (`studentized=True` default).
 
     Uses a pooled-null studentized bootstrap-t pivot (`H0: F_a == F_b - delta_0`)
     when `studentized=True`, which preserves nominal coverage on strongly skewed
     distributions (such as lognormal KPIs) where unpooled bootstrap-t under-covers.
+    `se_extra` propagates an independent normal nuisance-parameter SE (such as
+    train-fitted slope uncertainty from `ContinuousSanitizer.slope_se_extra()`).
     """
     af = _validate_alpha(alpha)
     if isinstance(n_boot, bool) or not isinstance(n_boot, int) or n_boot < 100:
         raise ValueError(f"n_boot must be an integer >= 100, got {n_boot!r}")
     if isinstance(delta_0, bool) or not isinstance(delta_0, (int, float)) or not math.isfinite(float(delta_0)):
         raise ValueError(f"delta_0 must be a finite real number, got {delta_0!r}")
+    if isinstance(se_extra, bool) or not isinstance(se_extra, (int, float)) or not math.isfinite(float(se_extra)) or float(se_extra) < 0.0:
+        raise ValueError(f"se_extra must be a finite number >= 0, got {se_extra!r}")
     a, b = _validate_arrays(y_a, y_b, allow_missing=allow_missing)
     n_a, n_b = len(a), len(b)
     diff = float(np.mean(b) - np.mean(a))
     va = float(np.var(a, ddof=1))
     vb = float(np.var(b, ddof=1))
-    se = math.sqrt(max(va / n_a + vb / n_b, 0.0))
+    se_ex = float(se_extra)
+    se_ex2 = se_ex ** 2
+    se = math.sqrt(max(va / n_a + vb / n_b + se_ex2, 0.0))
     if se <= 0.0:
         return diff
 
@@ -122,6 +129,8 @@ def bootstrap_lcb(
         idx_a = rng.integers(0, n_a, size=(n_boot, n_a))
         idx_b = rng.integers(0, n_b, size=(n_boot, n_b))
         boot_diffs = b[idx_b].mean(axis=1) - a[idx_a].mean(axis=1)
+        if se_ex > 0.0:
+            boot_diffs = boot_diffs + rng.normal(0.0, se_ex, size=n_boot)
         return float(np.quantile(boot_diffs, af))
 
     # Pooled-null studentized bootstrap-t (shifted by delta_0 for composite boundary)
@@ -131,12 +140,16 @@ def bootstrap_lcb(
     pa = pool[idx_p[:, :n_a]]
     pb = pool[idx_p[:, n_a:]]
     p_diff = pb.mean(axis=1) - pa.mean(axis=1)
-    p_se = np.sqrt(np.maximum(pa.var(axis=1, ddof=1) / n_a + pb.var(axis=1, ddof=1) / n_b, 0.0))
+    if se_ex > 0.0:
+        p_diff = p_diff + rng.normal(0.0, se_ex, size=n_boot)
+    p_se = np.sqrt(np.maximum(pa.var(axis=1, ddof=1) / n_a + pb.var(axis=1, ddof=1) / n_b + se_ex2, 0.0))
     valid = p_se > 1e-18
     if int(valid.sum()) < max(50, n_boot // 10):
         idx_a = rng.integers(0, n_a, size=(n_boot, n_a))
         idx_b = rng.integers(0, n_b, size=(n_boot, n_b))
         boot_diffs = b[idx_b].mean(axis=1) - a[idx_a].mean(axis=1)
+        if se_ex > 0.0:
+            boot_diffs = boot_diffs + rng.normal(0.0, se_ex, size=n_boot)
         return float(np.quantile(boot_diffs, af))
     t_stars = p_diff[valid] / p_se[valid]
     t_crit = float(np.quantile(t_stars, 1.0 - af))
@@ -170,7 +183,14 @@ def margin_decision(
         lcb = welch_lcb(a, b, alpha_eff, allow_missing=allow_missing, se_extra=se_extra)
     elif method == "bootstrap":
         lcb = bootstrap_lcb(
-            a, b, alpha_eff, n_boot=n_boot, seed=seed, allow_missing=allow_missing, delta_0=float(delta_0)
+            a,
+            b,
+            alpha_eff,
+            n_boot=n_boot,
+            seed=seed,
+            allow_missing=allow_missing,
+            delta_0=float(delta_0),
+            se_extra=se_extra,
         )
     else:
         raise ValueError(f"Unsupported margin method: {method!r}")
